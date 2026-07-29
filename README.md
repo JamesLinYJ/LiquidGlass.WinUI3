@@ -17,8 +17,8 @@ pipeline.
 
 - [Architecture](docs/ARCHITECTURE.md) ·
   [架构说明](docs/ARCHITECTURE.zh-CN.md)
-- [Development guide](docs/DEVELOPMENT.md) ·
-  [开发指南](docs/DEVELOPMENT.zh-CN.md)
+- [Usage and development guide](docs/DEVELOPMENT.md) ·
+  [使用与开发指南](docs/DEVELOPMENT.zh-CN.md)
 - [Contributing](CONTRIBUTING.md) ·
   [参与贡献](CONTRIBUTING.zh-CN.md)
 

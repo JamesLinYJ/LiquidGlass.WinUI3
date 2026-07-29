@@ -5,7 +5,8 @@
 Contributions are welcome when they preserve the component's explicit
 rendering, accessibility, privacy, and lifecycle contracts. Start with
 [the architecture document](docs/ARCHITECTURE.md) and use
-[the development guide](docs/DEVELOPMENT.md) for the validation workflow.
+[the usage and development guide](docs/DEVELOPMENT.md) for the validation
+workflow.
 
 ## Before changing code
 

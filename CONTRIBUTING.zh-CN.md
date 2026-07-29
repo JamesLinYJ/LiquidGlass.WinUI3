@@ -4,7 +4,7 @@
 
 欢迎在保持组件渲染、辅助功能、隐私和生命周期契约的前提下参与贡献。请先阅读
 [架构说明](docs/ARCHITECTURE.zh-CN.md)，并按
-[开发指南](docs/DEVELOPMENT.zh-CN.md)执行验证。
+[使用与开发指南](docs/DEVELOPMENT.zh-CN.md)执行验证。
 
 ## 修改前
 

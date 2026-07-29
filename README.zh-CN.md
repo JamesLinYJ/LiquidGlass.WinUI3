@@ -15,8 +15,8 @@ LiquidGlass.WinUI3 是面向 Windows 11 的可复用 WinUI 3 实时背景玻璃�
 
 - [架构说明](docs/ARCHITECTURE.zh-CN.md) ·
   [Architecture](docs/ARCHITECTURE.md)
-- [开发指南](docs/DEVELOPMENT.zh-CN.md) ·
-  [Development guide](docs/DEVELOPMENT.md)
+- [使用与开发指南](docs/DEVELOPMENT.zh-CN.md) ·
+  [Usage and development guide](docs/DEVELOPMENT.md)
 - [参与贡献](CONTRIBUTING.zh-CN.md) ·
   [Contributing](CONTRIBUTING.md)
 
