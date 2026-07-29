@@ -13,6 +13,13 @@
     <WindowsAppSDKSelfContained>false</WindowsAppSDKSelfContained>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <!--
+      This project consumes the package produced from the current Git commit.
+      A lock-file content hash would therefore self-reference package metadata
+      and change after every release commit. The pack gate restores this
+      disposable consumer from an isolated local feed instead.
+    -->
+    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
     <LiquidGlassPackageVersion Condition="'$(LiquidGlassPackageVersion)' == ''">0.1.0</LiquidGlassPackageVersion>
   </PropertyGroup>
 
