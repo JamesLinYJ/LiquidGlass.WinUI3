@@ -1,0 +1,16 @@
+.vs/
+.vscode/
+.idea/
+
+**/bin/
+**/obj/
+artifacts/
+TestResults/
+
+*.user
+*.suo
+*.nupkg
+*.snupkg
+*.log
+*.dmp
+*.etl
