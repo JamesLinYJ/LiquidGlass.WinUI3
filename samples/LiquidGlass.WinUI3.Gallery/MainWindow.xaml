@@ -147,7 +147,7 @@
                                 Background="Transparent"
                                 BorderBrush="Transparent"
                                 BorderThickness="0"
-                                CornerRadius="28"
+                                CornerRadius="32,4,20,0"
                                 IsInteractive="True"
                                 Preset="Card">
                                 <StackPanel Spacing="8">
@@ -158,7 +158,7 @@
                                     <TextBlock
                                         FontSize="19"
                                         FontWeight="SemiBold"
-                                        Text="圆角卡片" />
+                                        Text="非对称圆角卡片" />
                                     <TextBlock
                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                         Text="局部模糊、薄染色、柔和阴影"

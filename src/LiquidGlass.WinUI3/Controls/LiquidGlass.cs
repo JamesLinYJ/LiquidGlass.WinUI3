@@ -72,7 +72,7 @@ public static class LiquidGlass
             "IsInteractive",
             typeof(bool),
             typeof(LiquidGlass),
-            new PropertyMetadata(false, OnAppearanceChanged));
+            new PropertyMetadata(false, OnIsInteractiveChanged));
 
     private static readonly ConditionalWeakTable<FrameworkElement, Registration> Registrations = new();
 
@@ -163,24 +163,43 @@ public static class LiquidGlass
         }
     }
 
+    private static void OnIsInteractiveChanged(
+        DependencyObject dependencyObject,
+        DependencyPropertyChangedEventArgs args)
+    {
+        if (dependencyObject is FrameworkElement element &&
+            Registrations.TryGetValue(
+                element,
+                out Registration? registration))
+        {
+            registration.SetIsInteractive(
+                (bool)args.NewValue);
+        }
+    }
+
     private sealed class Registration
     {
         private readonly FrameworkElement _element;
         private LiquidGlassHost? _host;
         private LiquidGlassMaterial? _resolvedMaterial;
+        private LiquidGlassInteractionState _interactionState;
         private bool _enabled;
         private bool _wired;
 
         public Registration(FrameworkElement element)
         {
             _element = element;
+            _interactionState.SetIsInteractive(
+                GetIsInteractive(element));
         }
 
-        public float Interaction { get; private set; }
+        public float Interaction => _interactionState.Value;
 
         public void Enable()
         {
             _enabled = true;
+            _interactionState.SetIsInteractive(
+                GetIsInteractive(_element));
             if (!_wired)
             {
                 _element.Loaded += OnLoaded;
@@ -189,7 +208,9 @@ public static class LiquidGlass
                 _element.PointerExited += OnPointerExited;
                 _element.PointerPressed += OnPointerPressed;
                 _element.PointerReleased += OnPointerReleased;
-                _element.PointerCanceled += OnPointerReleased;
+                _element.PointerCanceled += OnPointerCanceled;
+                _element.PointerCaptureLost +=
+                    OnPointerCaptureLost;
                 _wired = true;
             }
 
@@ -202,9 +223,9 @@ public static class LiquidGlass
         public void Disable()
         {
             _enabled = false;
+            _interactionState.SetIsInteractive(false);
             _host?.UnregisterElement(_element);
             _host = null;
-            Interaction = 0f;
         }
 
         public void Invalidate()
@@ -223,6 +244,7 @@ public static class LiquidGlass
 
         private void OnUnloaded(object sender, RoutedEventArgs args)
         {
+            _interactionState.Reset();
             _host?.UnregisterElement(_element);
             _host = null;
         }
@@ -234,6 +256,16 @@ public static class LiquidGlass
         private void OnPointerPressed(object sender, object args) => SetInteraction(1f);
 
         private void OnPointerReleased(object sender, object args) => SetInteraction(0.68f);
+
+        private void OnPointerCanceled(
+            object sender,
+            object args) =>
+            ResetInteraction();
+
+        private void OnPointerCaptureLost(
+            object sender,
+            object args) =>
+            ResetInteraction();
 
         private void Register()
         {
@@ -255,13 +287,27 @@ public static class LiquidGlass
 
         private void SetInteraction(float value)
         {
-            if (!GetIsInteractive(_element))
+            if (!_interactionState.TrySet(value))
             {
                 return;
             }
 
-            Interaction = value;
             Invalidate();
+        }
+
+        public void SetIsInteractive(bool isInteractive)
+        {
+            _interactionState.SetIsInteractive(
+                _enabled && isInteractive);
+            Invalidate();
+        }
+
+        private void ResetInteraction()
+        {
+            if (_interactionState.Reset())
+            {
+                Invalidate();
+            }
         }
     }
 }

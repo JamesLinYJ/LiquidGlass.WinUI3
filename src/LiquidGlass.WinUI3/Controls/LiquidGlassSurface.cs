@@ -46,10 +46,11 @@ public sealed class LiquidGlassSurface : ContentControl
             nameof(IsInteractive),
             typeof(bool),
             typeof(LiquidGlassSurface),
-            new PropertyMetadata(false, OnOpticsChanged));
+            new PropertyMetadata(false, OnIsInteractiveChanged));
 
     private LiquidGlassHost? _host;
     private LiquidGlassMaterial? _resolvedMaterial;
+    private LiquidGlassInteractionState _interactionState;
 
     /// <summary>Initializes a new reusable liquid-glass content surface.</summary>
     public LiquidGlassSurface()
@@ -61,6 +62,8 @@ public sealed class LiquidGlassSurface : ContentControl
         PointerExited += (_, _) => SetInteraction(0f);
         PointerPressed += (_, _) => SetInteraction(1f);
         PointerReleased += (_, _) => SetInteraction(0.7f);
+        PointerCanceled += (_, _) => ResetInteraction();
+        PointerCaptureLost += (_, _) => ResetInteraction();
     }
 
     /// <summary>Gets or sets the built-in material role.</summary>
@@ -92,13 +95,25 @@ public sealed class LiquidGlassSurface : ContentControl
         _resolvedMaterial ??=
             (Material ?? LiquidGlassPresets.Get(Preset)).Normalize();
 
-    internal float Interaction { get; private set; }
+    internal float Interaction => _interactionState.Value;
 
     private static void OnOpticsChanged(DependencyObject dependencyObject, DependencyPropertyChangedEventArgs args)
     {
         if (dependencyObject is LiquidGlassSurface surface)
         {
             surface._resolvedMaterial = null;
+            surface._host?.InvalidateSurfaces();
+        }
+    }
+
+    private static void OnIsInteractiveChanged(
+        DependencyObject dependencyObject,
+        DependencyPropertyChangedEventArgs args)
+    {
+        if (dependencyObject is LiquidGlassSurface surface)
+        {
+            surface._interactionState.SetIsInteractive(
+                (bool)args.NewValue);
             surface._host?.InvalidateSurfaces();
         }
     }
@@ -111,18 +126,26 @@ public sealed class LiquidGlassSurface : ContentControl
 
     private void OnUnloaded(object sender, RoutedEventArgs args)
     {
+        _interactionState.Reset();
         _host?.UnregisterSurface(this);
         _host = null;
     }
 
     private void SetInteraction(float value)
     {
-        if (!IsInteractive)
+        if (!_interactionState.TrySet(value))
         {
             return;
         }
 
-        Interaction = value;
         _host?.InvalidateSurfaces();
+    }
+
+    private void ResetInteraction()
+    {
+        if (_interactionState.Reset())
+        {
+            _host?.InvalidateSurfaces();
+        }
     }
 }

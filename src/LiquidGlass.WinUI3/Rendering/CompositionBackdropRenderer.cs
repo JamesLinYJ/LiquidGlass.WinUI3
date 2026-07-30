@@ -13,7 +13,9 @@
 // 模块职责：使用 Windows Composition 正式背景画笔，在 DWM 合成阶段直接采样窗口后方，并为每个注册表面绘制可截图的局部模糊玻璃。
 
 using System.Numerics;
+using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Effects;
+using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Hosting;
@@ -319,13 +321,14 @@ internal sealed class CompositionBackdropRenderer : IAsyncDisposable
         private readonly SpriteVisual _tintVisual;
         private readonly ShapeVisual _highlightVisual;
         private readonly ShapeVisual _innerShadowVisual;
-        private readonly CompositionRoundedRectangleGeometry
+        private readonly CanvasDevice _canvasDevice;
+        private readonly CompositionPathGeometry
             _backdropGeometry;
-        private readonly CompositionRoundedRectangleGeometry
+        private readonly CompositionPathGeometry
             _tintGeometry;
-        private readonly CompositionRoundedRectangleGeometry
+        private readonly CompositionPathGeometry
             _highlightGeometry;
-        private readonly CompositionRoundedRectangleGeometry
+        private readonly CompositionPathGeometry
             _innerShadowGeometry;
         private readonly CompositionGeometricClip _backdropClip;
         private readonly CompositionGeometricClip _tintClip;
@@ -348,6 +351,10 @@ internal sealed class CompositionBackdropRenderer : IAsyncDisposable
             _innerShadowShoulder;
         private readonly CompositionColorGradientStop _innerShadowEnd;
         private readonly DropShadow _shadow;
+        private CanvasGeometry? _backdropPathSource;
+        private CanvasGeometry? _tintPathSource;
+        private CanvasGeometry? _highlightPathSource;
+        private CanvasGeometry? _innerShadowPathSource;
         private LiquidGlassOptions _options;
         private LiquidGlassSurfaceSnapshot _snapshot;
         private Vector2 _highlightCenter =
@@ -382,14 +389,15 @@ internal sealed class CompositionBackdropRenderer : IAsyncDisposable
             _innerShadowVisual.RelativeSizeAdjustment =
                 Vector2.One;
 
+            _canvasDevice = CanvasDevice.GetSharedDevice();
             _backdropGeometry =
-                compositor.CreateRoundedRectangleGeometry();
+                compositor.CreatePathGeometry();
             _tintGeometry =
-                compositor.CreateRoundedRectangleGeometry();
+                compositor.CreatePathGeometry();
             _highlightGeometry =
-                compositor.CreateRoundedRectangleGeometry();
+                compositor.CreatePathGeometry();
             _innerShadowGeometry =
-                compositor.CreateRoundedRectangleGeometry();
+                compositor.CreatePathGeometry();
             _backdropClip =
                 compositor.CreateGeometricClip(
                     _backdropGeometry);
@@ -546,8 +554,8 @@ internal sealed class CompositionBackdropRenderer : IAsyncDisposable
                 snapshot.Bounds.W != _snapshot.Bounds.W;
             bool cornerRadiusChanged =
                 !_hasSnapshot ||
-                snapshot.CornerRadius !=
-                    _snapshot.CornerRadius;
+                snapshot.CornerRadii !=
+                    _snapshot.CornerRadii;
             bool clipChanged =
                 !_hasSnapshot ||
                 snapshot.ClipBounds !=
@@ -762,6 +770,18 @@ internal sealed class CompositionBackdropRenderer : IAsyncDisposable
                 _innerShadowGeometry.Dispose);
             CaptureCleanupFailure(
                 cleanupFailures,
+                () => _backdropPathSource?.Dispose());
+            CaptureCleanupFailure(
+                cleanupFailures,
+                () => _tintPathSource?.Dispose());
+            CaptureCleanupFailure(
+                cleanupFailures,
+                () => _highlightPathSource?.Dispose());
+            CaptureCleanupFailure(
+                cleanupFailures,
+                () => _innerShadowPathSource?.Dispose());
+            CaptureCleanupFailure(
+                cleanupFailures,
                 _backdropVisual.Dispose);
             CaptureCleanupFailure(
                 cleanupFailures,
@@ -830,23 +850,23 @@ internal sealed class CompositionBackdropRenderer : IAsyncDisposable
             LiquidGlassMaterial material)
         {
             Vector2 size = GetSurfaceSize();
-            float radius = Math.Max(
-                0f,
-                _snapshot.CornerRadius);
             SetRoundedGeometry(
                 _backdropGeometry,
+                ref _backdropPathSource,
                 size,
-                radius,
+                _snapshot.CornerRadii,
                 0f);
             SetRoundedGeometry(
                 _tintGeometry,
+                ref _tintPathSource,
                 size,
-                radius,
+                _snapshot.CornerRadii,
                 0f);
             SetRoundedGeometry(
                 _highlightGeometry,
+                ref _highlightPathSource,
                 size,
-                radius,
+                _snapshot.CornerRadii,
                 1.2f);
             float innerShadowInset = Math.Clamp(
                 1.4f +
@@ -856,29 +876,29 @@ internal sealed class CompositionBackdropRenderer : IAsyncDisposable
                 2.6f);
             SetRoundedGeometry(
                 _innerShadowGeometry,
+                ref _innerShadowPathSource,
                 size,
-                radius,
+                _snapshot.CornerRadii,
                 innerShadowInset);
         }
 
-        private static void SetRoundedGeometry(
-            CompositionRoundedRectangleGeometry geometry,
+        private void SetRoundedGeometry(
+            CompositionPathGeometry geometry,
+            ref CanvasGeometry? pathSource,
             Vector2 size,
-            float radius,
+            Vector4 cornerRadii,
             float inset)
         {
-            geometry.Offset = new Vector2(inset);
-            geometry.Size = new Vector2(
-                Math.Max(
-                    1f,
-                    size.X - inset * 2f),
-                Math.Max(
-                    1f,
-                    size.Y - inset * 2f));
-            geometry.CornerRadius = new Vector2(
-                Math.Max(
-                    0f,
-                    radius - inset));
+            CanvasGeometry replacement =
+                CompositionRoundedRectanglePath.Create(
+                    _canvasDevice,
+                    size,
+                    cornerRadii,
+                    inset);
+            geometry.Path = new CompositionPath(replacement);
+            CanvasGeometry? previous = pathSource;
+            pathSource = replacement;
+            previous?.Dispose();
         }
 
         private void UpdateBlur(
