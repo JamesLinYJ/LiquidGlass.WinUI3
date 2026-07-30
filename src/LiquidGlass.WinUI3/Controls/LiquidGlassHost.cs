@@ -50,8 +50,10 @@ public sealed class LiquidGlassHost : ContentControl, IAsyncDisposable
         ScrollViewer,
         int> _scrollViewerReferenceCounts = [];
     private readonly List<LiquidGlassSurfaceSnapshot> _surfaceSnapshots = [];
+    private readonly LiquidGlassHostLifecycle _lifecycle = new();
     private FrameworkElement? _compositionLayer;
     private XamlRoot? _subscribedXamlRoot;
+    private Window? _attachingWindow;
     private Window? _window;
     private TransparentWindowBackdrop? _transparentBackdrop;
     private CompositionBackdropRenderer? _compositionRenderer;
@@ -60,8 +62,6 @@ public sealed class LiquidGlassHost : ContentControl, IAsyncDisposable
     private Vector2 _pendingPointer;
     private bool _surfacesDirty;
     private bool _pointerDirty;
-    private bool _attached;
-    private bool _disposed;
 
     /// <summary>Initializes a new liquid-glass window host.</summary>
     public LiquidGlassHost()
@@ -92,7 +92,7 @@ public sealed class LiquidGlassHost : ContentControl, IAsyncDisposable
     /// Attaches the host to a top-level WinUI window and begins live capture.
     /// Calling this method more than once for the same host is harmless.
     /// </summary>
-    public async Task AttachAsync(Window window)
+    public Task AttachAsync(Window window)
     {
         if (!DispatcherQueue.HasThreadAccess)
         {
@@ -100,91 +100,125 @@ public sealed class LiquidGlassHost : ContentControl, IAsyncDisposable
                 "LiquidGlassHost must be attached on its owning UI thread.");
         }
 
-        ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(window);
         LiquidGlassDiagnostics.Write(
             "Host.Attach",
             $"开始附加；Loaded={IsLoaded}，ActualSize={ActualWidth:0.#}×{ActualHeight:0.#}。");
-        if (_attached)
-        {
-            if (!ReferenceEquals(_window, window))
-            {
-                throw new InvalidOperationException(
-                    "A LiquidGlassHost can only be attached to one Window.");
-            }
+        return _lifecycle.AttachAsync(
+            window,
+            cancellationToken =>
+                AttachCoreAsync(
+                    window,
+                    cancellationToken));
+    }
 
-            return;
-        }
-
-        if (!IsLoaded)
-        {
-            await WaitForLoadedAsync(window);
-        }
-
-        SubscribeToCurrentXamlRoot();
-        ApplyTemplate();
-        _compositionLayer =
-            GetTemplateChild("PART_CompositionLayer") as FrameworkElement ??
-            throw new InvalidOperationException(
-                "The LiquidGlassHost template must contain PART_CompositionLayer.");
-        LiquidGlassDiagnostics.Write(
-            "Host.Template",
-            "已找到 Composition 图层，准备建立实时渲染器。");
-        _window = window;
-        _attached = true;
-        window.Closed += OnWindowClosed;
-
-        bool highContrast = new AccessibilitySettings().HighContrast;
-        LiquidGlassDiagnostics.Write(
-            "Host.Environment",
-            $"HighContrast={highContrast}，RemoteSession={NativeMethods.IsRemoteSession}。");
-        if (highContrast || NativeMethods.IsRemoteSession)
-        {
-            string reason = highContrast
-                ? "高对比度模式已启用；为保持系统配色，实时透明玻璃未启动。"
-                : "远程桌面会话不提供可靠的窗口后方采样；实时透明玻璃未启动。";
-            ReportUnavailable(reason);
-            return;
-        }
-
-        await Task.Yield();
+    private async Task<bool> AttachCoreAsync(
+        Window window,
+        CancellationToken cancellationToken)
+    {
+        FrameworkElement? compositionLayer = null;
+        TransparentWindowBackdrop? pendingBackdrop = null;
+        CompositionBackdropRenderer? pendingRenderer = null;
+        Exception? attachmentFailure = null;
+        List<Exception> cleanupFailures = [];
+        bool windowClosedSubscribed = false;
         try
         {
-            _compositionLayer.Visibility =
+            _attachingWindow = window;
+            window.Closed += OnWindowClosed;
+            windowClosedSubscribed = true;
+            if (!IsLoaded)
+            {
+                await WaitForLoadedAsync(
+                    cancellationToken);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            SubscribeToCurrentXamlRoot();
+            ApplyTemplate();
+            compositionLayer =
+                GetTemplateChild(
+                    "PART_CompositionLayer") as FrameworkElement ??
+                throw new InvalidOperationException(
+                    "The LiquidGlassHost template must contain PART_CompositionLayer.");
+            LiquidGlassDiagnostics.Write(
+                "Host.Template",
+                "已找到 Composition 图层，准备建立实时渲染器。");
+
+            bool highContrast =
+                new AccessibilitySettings().HighContrast;
+            LiquidGlassDiagnostics.Write(
+                "Host.Environment",
+                $"HighContrast={highContrast}，RemoteSession={NativeMethods.IsRemoteSession}。");
+            if (highContrast ||
+                NativeMethods.IsRemoteSession)
+            {
+                string reason = highContrast
+                    ? "高对比度模式已启用；为保持系统配色，实时透明玻璃未启动。"
+                    : "远程桌面会话不提供可靠的窗口后方采样；实时透明玻璃未启动。";
+                ReportUnavailable(reason);
+                return false;
+            }
+
+            await Task.Yield();
+            cancellationToken.ThrowIfCancellationRequested();
+            compositionLayer.Visibility =
                 Visibility.Visible;
-            _transparentBackdrop =
+            pendingBackdrop =
                 await TransparentWindowBackdrop.CreateAsync(
                     window,
                     Options);
+            cancellationToken.ThrowIfCancellationRequested();
 
             LiquidGlassDiagnostics.Write(
                 "Host.Composition",
                 $"使用 DWM HostBackdrop 与直接 CompositionBackdropBrush 绘制局部 Gaussian Blur、透明染色和边缘高光；逻辑尺寸={ActualWidth:0.#}×{ActualHeight:0.#}。");
             CompositionBackdropRenderer renderer = new(Options);
-            _compositionRenderer = renderer;
+            pendingRenderer = renderer;
             renderer.StatusChanged += OnRendererStatusChanged;
             renderer.Initialize(
-                _compositionLayer,
+                compositionLayer,
                 (float)Math.Max(1d, ActualWidth),
                 (float)Math.Max(1d, ActualHeight));
             SetCaptureStatus(renderer.Status);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            _compositionLayer = compositionLayer;
+            _window = window;
+            _transparentBackdrop = pendingBackdrop;
+            _compositionRenderer = pendingRenderer;
+            pendingBackdrop = null;
+            pendingRenderer = null;
+            _attachingWindow = null;
+            windowClosedSubscribed = false;
+
             InvalidateSurfaces();
             LiquidGlassDiagnostics.Write(
                 "Host.Attach",
                 "DWM Composition 实时渲染器附加成功。");
+            return true;
+        }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            LiquidGlassDiagnostics.Write(
+                "Host.Attach",
+                "宿主释放期间取消了尚未提交的附加操作。");
+            throw;
         }
         catch (Exception exception)
         {
-            List<Exception> cleanupFailures = [];
-            CompositionBackdropRenderer? failedRenderer =
-                _compositionRenderer;
-            _compositionRenderer = null;
-            if (failedRenderer is not null)
+            attachmentFailure = exception;
+        }
+        finally
+        {
+            if (pendingRenderer is not null)
             {
-                failedRenderer.StatusChanged -= OnRendererStatusChanged;
+                pendingRenderer.StatusChanged -=
+                    OnRendererStatusChanged;
                 try
                 {
-                    await failedRenderer.DisposeAsync();
+                    await pendingRenderer.DisposeAsync();
                 }
                 catch (Exception cleanupException)
                 {
@@ -196,14 +230,11 @@ public sealed class LiquidGlassHost : ContentControl, IAsyncDisposable
                 }
             }
 
-            TransparentWindowBackdrop? failedBackdrop =
-                _transparentBackdrop;
-            _transparentBackdrop = null;
-            if (failedBackdrop is not null)
+            if (pendingBackdrop is not null)
             {
                 try
                 {
-                    await failedBackdrop.DisposeAsync();
+                    await pendingBackdrop.DisposeAsync();
                 }
                 catch (Exception cleanupException)
                 {
@@ -215,22 +246,56 @@ public sealed class LiquidGlassHost : ContentControl, IAsyncDisposable
                 }
             }
 
-            LiquidGlassDiagnostics.Write(
-                "Host.Attach",
-                "DWM Composition 实时渲染器附加失败；不会静默切换后端。",
-                exception);
-            string cleanupMessage =
-                cleanupFailures.Count == 0
-                    ? string.Empty
-                    : $"；另有 {cleanupFailures.Count} 个清理错误，详见诊断日志";
-            SetCaptureStatus(new LiquidGlassCaptureStatus(
-                LiquidGlassCaptureState.Faulted,
-                "Windows Composition",
-                "DWM Host Backdrop",
-                0d,
-                false,
-                $"DWM 实时背景不可用：{exception.Message}{cleanupMessage}"));
+            if (compositionLayer is not null &&
+                windowClosedSubscribed)
+            {
+                try
+                {
+                    compositionLayer.Visibility =
+                        Visibility.Collapsed;
+                }
+                catch (Exception cleanupException)
+                {
+                    cleanupFailures.Add(cleanupException);
+                    LiquidGlassDiagnostics.Write(
+                        "Host.Attach",
+                        "附加未提交后隐藏 Composition 图层时发生错误。",
+                        cleanupException);
+                }
+            }
+
+            if (windowClosedSubscribed)
+            {
+                window.Closed -= OnWindowClosed;
+            }
+
+            if (ReferenceEquals(_attachingWindow, window))
+            {
+                _attachingWindow = null;
+            }
+
+            if (attachmentFailure is not null)
+            {
+                LiquidGlassDiagnostics.Write(
+                    "Host.Attach",
+                    "DWM Composition 实时渲染器附加失败；不会静默切换后端。",
+                    attachmentFailure);
+                string cleanupMessage =
+                    cleanupFailures.Count == 0
+                        ? string.Empty
+                        : $"；另有 {cleanupFailures.Count} 个清理错误，详见诊断日志";
+                SetCaptureStatus(
+                    new LiquidGlassCaptureStatus(
+                        LiquidGlassCaptureState.Faulted,
+                        "Windows Composition",
+                        "DWM Host Backdrop",
+                        0d,
+                        false,
+                        $"DWM 实时背景不可用：{attachmentFailure.Message}{cleanupMessage}"));
+            }
         }
+
+        return false;
     }
 
     /// <summary>
@@ -292,12 +357,15 @@ public sealed class LiquidGlassHost : ContentControl, IAsyncDisposable
 
     private async Task DisposeOnUiThreadAsync()
     {
-        if (_disposed)
+        if (_lifecycle.State ==
+            LiquidGlassHostLifecycleState.Disposed)
         {
             return;
         }
 
-        _disposed = true;
+        Task? attachmentTask =
+            _lifecycle.BeginDispose();
+        List<Exception> cleanupFailures = [];
         SizeChanged -= OnSizeChanged;
         LayoutUpdated -= OnLayoutUpdated;
         PointerMoved -= OnPointerMoved;
@@ -311,12 +379,36 @@ public sealed class LiquidGlassHost : ContentControl, IAsyncDisposable
             _visualUpdateTimer = null;
         }
 
+        if (_attachingWindow is not null)
+        {
+            _attachingWindow.Closed -= OnWindowClosed;
+        }
+
         if (_window is not null)
         {
             _window.Closed -= OnWindowClosed;
         }
 
-        List<Exception> cleanupFailures = [];
+        if (attachmentTask is not null)
+        {
+            try
+            {
+                await attachmentTask;
+            }
+            catch (OperationCanceledException)
+            {
+                // Disposal owns cancellation of the in-flight attachment.
+            }
+            catch (Exception exception)
+            {
+                cleanupFailures.Add(exception);
+                LiquidGlassDiagnostics.Write(
+                    "Host.Dispose",
+                    "等待尚未提交的附加操作结束时发生错误；继续释放已提交资源。",
+                    exception);
+            }
+        }
+
         CompositionBackdropRenderer? renderer =
             _compositionRenderer;
         _compositionRenderer = null;
@@ -358,6 +450,7 @@ public sealed class LiquidGlassHost : ContentControl, IAsyncDisposable
         }
 
         _compositionLayer = null;
+        _attachingWindow = null;
         _window = null;
         UntrackAllScrollViewers();
         _elements.Clear();
@@ -381,6 +474,7 @@ public sealed class LiquidGlassHost : ContentControl, IAsyncDisposable
                 exception);
         }
 
+        _lifecycle.CompleteDispose();
         if (cleanupFailures.Count > 0)
         {
             throw new AggregateException(
@@ -506,7 +600,9 @@ public sealed class LiquidGlassHost : ContentControl, IAsyncDisposable
     internal void InvalidateSurfaces()
     {
         if (_compositionRenderer is null ||
-            _disposed)
+            _lifecycle.State is
+                LiquidGlassHostLifecycleState.Disposing or
+                LiquidGlassHostLifecycleState.Disposed)
         {
             return;
         }
@@ -909,42 +1005,43 @@ public sealed class LiquidGlassHost : ContentControl, IAsyncDisposable
         CaptureStatusChanged?.Invoke(this, status);
     }
 
-    private Task WaitForLoadedAsync(Window window)
+    private Task WaitForLoadedAsync(
+        CancellationToken cancellationToken)
     {
         if (IsLoaded)
         {
             return Task.CompletedTask;
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         TaskCompletionSource completion = new(
             TaskCreationOptions.RunContinuationsAsynchronously);
-
-        void RemoveTemporaryHandlers()
-        {
-            Loaded -= OnLoadedWhileAttaching;
-            window.Closed -= OnWindowClosedWhileAttaching;
-        }
+        CancellationTokenRegistration cancellationRegistration =
+            default;
 
         void OnLoadedWhileAttaching(
             object sender,
             RoutedEventArgs args)
         {
-            RemoveTemporaryHandlers();
+            Loaded -= OnLoadedWhileAttaching;
+            cancellationRegistration.Dispose();
             completion.TrySetResult();
         }
 
-        void OnWindowClosedWhileAttaching(
-            object sender,
-            WindowEventArgs args)
+        Loaded += OnLoadedWhileAttaching;
+        cancellationRegistration =
+            cancellationToken.Register(
+                () =>
+                {
+                    Loaded -= OnLoadedWhileAttaching;
+                    completion.TrySetCanceled(
+                        cancellationToken);
+                });
+        if (completion.Task.IsCompleted)
         {
-            RemoveTemporaryHandlers();
-            completion.TrySetException(
-                new InvalidOperationException(
-                    "The target Window closed before LiquidGlassHost was loaded."));
+            cancellationRegistration.Dispose();
         }
 
-        Loaded += OnLoadedWhileAttaching;
-        window.Closed += OnWindowClosedWhileAttaching;
         return completion.Task;
     }
 

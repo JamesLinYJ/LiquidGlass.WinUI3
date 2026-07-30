@@ -84,6 +84,25 @@ public sealed class CompositionOpticsProfileTests
     }
 
     [Fact]
+    public void SurfaceVisualUsesPathGeometryForFourCornerShapes()
+    {
+        FieldInfo[] fields = SurfaceVisualType.GetFields(
+            BindingFlags.Instance |
+            BindingFlags.NonPublic);
+
+        Assert.Equal(
+            4,
+            fields.Count(
+                field => field.FieldType ==
+                    typeof(CompositionPathGeometry)));
+        Assert.DoesNotContain(
+            fields,
+            field => field.FieldType ==
+                typeof(
+                    CompositionRoundedRectangleGeometry));
+    }
+
+    [Fact]
     public void RendererHasNoRgbReplacementFactoryState()
     {
         IEnumerable<FieldInfo> allFields =
